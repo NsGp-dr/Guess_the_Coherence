@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Adivina · distribución, información mutua y equilibrio de Nash</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none}
+:root{
+  --bg:#03050d;--bg2:#070c1a;--bg3:#0d1428;
+  --border:#1a2a4a;--border2:#2a3d6a;
+  --text:#c8d8f0;--text2:#7090b8;--text3:#3a5070;
+  --accent:#4a8cd4;--accent2:#a060f0;--accent3:#50c890;--accent4:#f0c050;
+  --danger:#e05050;
+  --mono:'Courier New',monospace;
+}
+body{background:var(--bg);color:var(--text);font-family:var(--mono);min-height:100vh;padding:0}
+
+/* ── LAYOUT ── */
+#app{display:grid;grid-template-rows:auto 1fr auto;min-height:100vh}
+#header{padding:10px 16px;border-bottom:0.5px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#header h1{font-size:12px;font-weight:normal;color:var(--text2);letter-spacing:.12em}
+#header .eq{font-size:10px;color:var(--text3);letter-spacing:.06em}
+#main{display:grid;grid-template-columns:1fr 280px;gap:0;overflow:hidden}
+#left{display:flex;flex-direction:column;border-right:0.5px solid var(--border)}
+#right{display:flex;flex-direction:column;overflow-y:auto}
+
+/* ── CANVAS AREA ── */
+#game-wrap{position:relative;background:var(--bg)}
+canvas{display:block;width:100%;cursor:none}
+#overlay-msg{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);font-size:9px;color:var(--text3);letter-spacing:.1em;pointer-events:none;white-space:nowrap}
+
+/* ── HEATMAP ── */
+#heatmap-section{border-top:0.5px solid var(--border);padding:10px 12px;background:var(--bg2)}
+#heatmap-header{font-size:9px;color:var(--text3);letter-spacing:.1em;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center}
+#heatmap-header select{font-family:var(--mono);font-size:9px;background:var(--bg3);color:var(--text2);border:0.5px solid var(--border);border-radius:4px;padding:2px 4px}
+#heatmaps{display:flex;gap:6px}
+.hm-wrap{flex:1;text-align:center}
+.hm-label{font-size:8px;color:var(--text3);margin-bottom:3px}
+.hm-canvas{display:block;width:100%;image-rendering:pixelated;border:0.5px solid var(--border3,#1a2a3a)}
+
+/* ── RIGHT PANEL ── */
+.rp-section{border-bottom:0.5px solid var(--border);padding:10px 12px}
+.rp-title{font-size:8px;color:var(--text3);letter-spacing:.14em;margin-bottom:8px}
+.metric{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px}
+.metric-label{font-size:9px;color:var(--text2)}
+.metric-val{font-size:13px;color:var(--text);font-weight:bold}
+.metric-val.accent{color:var(--accent)}
+.metric-val.accent2{color:var(--accent2)}
+.metric-val.accent3{color:var(--accent3)}
+.metric-val.accent4{color:var(--accent4)}
+.metric-val.danger{color:var(--danger)}
+.eq-block{background:var(--bg3);border:0.5px solid var(--border);border-radius:4px;padding:6px 8px;margin-bottom:6px;font-size:9px;color:var(--text2);line-height:1.8}
+.eq-block .formula{color:var(--accent);font-size:10px;display:block;margin:2px 0}
+.eq-block .comment{color:var(--text3);font-size:8px}
+.bar-wrap{background:var(--bg3);border-radius:3px;height:4px;margin-top:3px;overflow:hidden}
+.bar-fill{height:100%;border-radius:3px;transition:width .12s}
+
+/* ── BOTTOM STATUS ── */
+#footer{padding:5px 14px;border-top:0.5px solid var(--border);display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--bg2)}
+.stat{font-size:9px;color:var(--text3)}.stat b{color:var(--text2)}
+#oracle-line{flex:1;font-size:9px;color:var(--accent);letter-spacing:.05em;text-align:right;min-width:200px}
+
+/* ── PARTICLES ── */
+#particle-layer{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+
+/* ── MINI CHARTS ── */
+#sparklines{display:flex;gap:4px;margin-top:6px}
+.spark-wrap{flex:1}
+.spark-label{font-size:7px;color:var(--text3);margin-bottom:2px}
+canvas.spark{display:block;width:100%;border:0.5px solid var(--border)}
+
+/* ── CONTROLS ── */
+#controls{display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px;border-bottom:0.5px solid var(--border);background:var(--bg2)}
+button{font-family:var(--mono);font-size:9px;background:transparent;border:0.5px solid var(--border2);color:var(--text2);border-radius:4px;padding:4px 10px;cursor:pointer;letter-spacing:.06em;transition:all .15s}
+button:hover{background:var(--bg3);color:var(--text);border-color:var(--accent)}
+button.active{border-color:var(--accent);color:var(--accent)}
+button:disabled{opacity:.35;cursor:default}
+#bet-btn{border-color:var(--accent2);color:var(--accent2)}
+#bet-btn:hover{background:rgba(160,96,240,.12)}
+#bet-btn.active{background:rgba(160,96,240,.18);color:#fff}
+</style>
+</head>
+<body>
+<div id="app">
+
+<div id="header">
+  <h1>ORÁCULO BAYESIANO · paradoja del equilibrio</h1>
+  <div class="eq">P(θ|x) ∝ P(x|θ)·P(θ) &nbsp;·&nbsp; I(P;B) = Σ p(x,y)·log[p(x,y)/p(x)p(y)] &nbsp;·&nbsp; Nash: arg min_d [U_cazador + U_presa]</div>
+</div>
+
+<div id="main">
+  <div id="left">
+    <div id="controls">
+      <button id="btn-reset">reiniciar</button>
+      <button id="btn-freeze">pausar prior</button>
+      <button id="btn-show-nash" class="active">mostrar Nash</button>
+      <button id="btn-show-mi" class="active">mostrar I(P;B)</button>
+      <button id="bet-btn" id="bet-btn" disabled>▲ apostar (0)</button>
+      <span style="font-size:9px;color:var(--text3);margin-left:4px">[espacio] = apostar</span>
+    </div>
+    <div id="game-wrap">
+      <canvas id="gc"></canvas>
+      <canvas id="particle-layer"></canvas>
+      <div id="overlay-msg">mueve el cursor para comenzar</div>
+    </div>
+    <div id="heatmap-section">
+      <div id="heatmap-header">
+        <span>POSTERIOR P(posición | historia) — mapa de calor bayesiano</span>
+        <select id="hm-select">
+          <option value="0">luna</option>
+          <option value="1">nebula</option>
+          <option value="2">verde</option>
+        </select>
+      </div>
+      <div id="heatmaps">
+        <div class="hm-wrap"><div class="hm-label">luna · P(pos)</div><canvas class="hm-canvas" id="hm0" width="48" height="32"></canvas></div>
+        <div class="hm-wrap"><div class="hm-label">nebula · P(pos)</div><canvas class="hm-canvas" id="hm1" width="48" height="32"></canvas></div>
+        <div class="hm-wrap"><div class="hm-label">verde · P(pos)</div><canvas class="hm-canvas" id="hm2" width="48" height="32"></canvas></div>
+        <div class="hm-wrap"><div class="hm-label">I(Pi ; bailarín)</div><canvas class="hm-canvas" id="hm3" width="48" height="32"></canvas></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="right">
+
+    <div class="rp-section">
+      <div class="rp-title">ACTUALIZACIÓN BAYESIANA</div>
+      <div class="eq-block">
+        <span class="comment">prior → likelihood → posterior</span>
+        <span class="formula">P(pos_t | x_{1..t}) ∝ P(x_t | pos_t) · P(pos_t | x_{1..t-1})</span>
+        <span class="comment">decaimiento α=0.97 por frame</span>
+      </div>
+      <div class="metric"><span class="metric-label">sorpresa media</span><span class="metric-val accent" id="m-surprise">—</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="b-surprise" style="width:0%;background:#4a8cd4"></div></div>
+      <div class="metric" style="margin-top:6px"><span class="metric-label">entropía H(posterior)</span><span class="metric-val accent2" id="m-entropy">—</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="b-entropy" style="width:0%;background:#a060f0"></div></div>
+      <div class="metric" style="margin-top:6px"><span class="metric-label">KL(prior ‖ posterior)</span><span class="metric-val accent3" id="m-kl">—</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="b-kl" style="width:0%;background:#50c890"></div></div>
+    </div>
+
+    <div class="rp-section">
+      <div class="rp-title">INFORMACIÓN MUTUA I(Pi ; B)</div>
+      <div class="eq-block">
+        <span class="comment">¿cuánto predice el bailarín a la presa?</span>
+        <span class="formula">I = H(P) − H(P|B)</span>
+        <span class="comment">0 = independientes · alto = control real</span>
+      </div>
+      <div class="metric"><span class="metric-label">I(luna ; B)</span><span class="metric-val accent" id="mi-0">—</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="bmi-0" style="width:0%;background:#4a8cd4"></div></div>
+      <div class="metric" style="margin-top:4px"><span class="metric-label">I(nebula ; B)</span><span class="metric-val accent2" id="mi-1">—</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="bmi-1" style="width:0%;background:#a060f0"></div></div>
+      <div class="metric" style="margin-top:4px"><span class="metric-label">I(verde ; B)</span><span class="metric-val accent3" id="mi-2">—</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="bmi-2" style="width:0%;background:#50c890"></div></div>
+      <div class="metric" style="margin-top:6px"><span class="metric-label">I total (media)</span><span class="metric-val accent4" id="mi-total">—</span></div>
+    </div>
+
+    <div class="rp-section">
+      <div class="rp-title">EQUILIBRIO DE NASH</div>
+      <div class="eq-block">
+        <span class="comment">utilidad cazador: U_c = −d (quiere acercar)</span>
+        <span class="formula">U_p = +d − k·|d − d*| (presa: distancia óptima)</span>
+        <span class="comment">Nash d* = argmin suma de utilidades</span>
+      </div>
+      <div class="metric"><span class="metric-label">d* Nash estimado</span><span class="metric-val accent4" id="m-nash">—</span></div>
+      <div class="metric"><span class="metric-label">desviación actual</span><span class="metric-val" id="m-nash-dev">—</span></div>
+      <div class="metric" style="margin-top:4px"><span class="metric-label">convergencia Nash</span><span class="metric-val accent3" id="m-nash-conv">—</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="b-nash" style="width:0%;background:#50c890"></div></div>
+    </div>
+
+    <div class="rp-section">
+      <div class="rp-title">LGN · PARADOJA</div>
+      <div class="eq-block">
+        <span class="formula">p̂ = (1/n)Σ X_t → p* (LGN)</span>
+        <span class="formula">P(≥1 en k) = 1 − (1−p̂)^k</span>
+      </div>
+      <div class="metric"><span class="metric-label">P(triple zona)</span><span class="metric-val accent" id="m-ptriple">—</span></div>
+      <div class="metric"><span class="metric-label">en 1000 universos</span><span class="metric-val accent2" id="m-p1k">—</span></div>
+      <div class="metric"><span class="metric-label">ratio real/esperado</span><span class="metric-val accent4" id="m-ratio">—</span></div>
+    </div>
+
+    <div class="rp-section">
+      <div class="rp-title">SPARKLINES · historia temporal</div>
+      <div id="sparklines">
+        <div class="spark-wrap"><div class="spark-label">armonía</div><canvas class="spark" id="sp0" width="60" height="28"></canvas></div>
+        <div class="spark-wrap"><div class="spark-label">sorpresa</div><canvas class="spark" id="sp1" width="60" height="28"></canvas></div>
+        <div class="spark-wrap"><div class="spark-label">I mutua</div><canvas class="spark" id="sp2" width="60" height="28"></canvas></div>
+        <div class="spark-wrap"><div class="spark-label">Nash Δ</div><canvas class="spark" id="sp3" width="60" height="28"></canvas></div>
+      </div>
+    </div>
+
+    <div class="rp-section">
+      <div class="rp-title">CERTEZA · recurso apostable</div>
+      <div class="metric"><span class="metric-label">certeza acumulada</span><span class="metric-val accent4" id="m-cert">0</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="b-cert" style="width:0%;background:#f0c050"></div></div>
+      <div class="metric" style="margin-top:6px"><span class="metric-label">booms logrados</span><span class="metric-val" id="m-booms">0</span></div>
+      <div class="metric"><span class="metric-label">nivel</span><span class="metric-val accent3" id="m-level">1</span></div>
+    </div>
+
+  </div>
+</div>
+
+<div id="footer">
+  <div class="stat">frames: <b id="f-frames">0</b></div>
+  <div class="stat">tensión: <b id="f-tens">0%</b></div>
+  <div class="stat">armonía: <b id="f-harm">0%</b></div>
+  <div class="stat">presas vivas: <b id="f-alive">3</b></div>
+  <div id="oracle-line">inicializando oráculo...</div>
+</div>
+
+</div><!-- #app -->
+
+<script>
+(function(){
+"use strict";
+// ═══════════════════════════════════════════════════════
+// CANVAS SETUP
+// ═══════════════════════════════════════════════════════
+const gc = document.getElementById('gc');
+const pc = document.getElementById('particle-layer');
+const ctx = gc.getContext('2d');
+const pctx = pc.getContext('2d');
+const gameWrap = document.getElementById('game-wrap');
+
+let W = 0, H = 0;
+function resizeCanvas() {
+  const r = gameWrap.getBoundingClientRect();
+  W = Math.floor(r.width); H = Math.floor(W * 0.56);
+  gc.width = W; gc.height = H;
+  pc.width = W; pc.height = H;
+  pc.style.position = 'absolute'; pc.style.top = '0'; pc.style.left = '0';
+  gc.style.height = H + 'px'; pc.style.height = H + 'px';
+}
+resizeCanvas();
+
+// ═══════════════════════════════════════════════════════
+// AUDIO
+// ═══════════════════════════════════════════════════════
+let AC, mg, audioOn = false;
+function mkRev(ac) {
+  const b = ac.createBuffer(2, ac.sampleRate*2, ac.sampleRate);
+  for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,2);}
+  const n=ac.createConvolver(); n.buffer=b; return n;
+}
+function initAudio() {
+  if(audioOn) return;
+  try {
+    AC = new(window.AudioContext||window.webkitAudioContext)();
+    mg = AC.createGain(); mg.gain.value = 0.55;
+    const rv=mkRev(AC), rg=AC.createGain(); rg.gain.value=0.28;
+    mg.connect(rv); rv.connect(rg); rg.connect(AC.destination); mg.connect(AC.destination);
+    audioOn = true;
+  } catch(e) {}
+}
+function snd_kick(t,v=1){if(!audioOn)return;const o=AC.createOscillator(),g=AC.createGain();o.frequency.setValueAtTime(180,t);o.frequency.exponentialRampToValueAtTime(28,t+.13);g.gain.setValueAtTime(v*1.8,t);g.gain.exponentialRampToValueAtTime(.001,t+.22);o.connect(g);g.connect(mg);o.start(t);o.stop(t+.28);}
+function snd_snare(t,v=1){if(!audioOn)return;const b=AC.createBuffer(1,AC.sampleRate*.18,AC.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.5);const s=AC.createBufferSource(),g=AC.createGain(),f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=2400;f.Q.value=.7;s.buffer=b;g.gain.setValueAtTime(v*.9,t);g.gain.exponentialRampToValueAtTime(.001,t+.16);s.connect(f);f.connect(g);g.connect(mg);s.start(t);s.stop(t+.22);}
+function snd_hat(t,v=.35){if(!audioOn)return;const b=AC.createBuffer(1,AC.sampleRate*.07,AC.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;const s=AC.createBufferSource(),g=AC.createGain(),f=AC.createBiquadFilter();f.type='highpass';f.frequency.value=9000;s.buffer=b;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+.05);s.connect(f);f.connect(g);g.connect(mg);s.start(t);s.stop(t+.08);}
+function snd_tone(freq,dur,v=.15,type='sine'){if(!audioOn)return;const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(v,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+dur);o.connect(g);g.connect(mg);o.start();o.stop(AC.currentTime+dur+.01);}
+function snd_boom(t){if(!audioOn)return;snd_kick(t,2.4);snd_kick(t+.06,1.5);snd_snare(t+.02,2);for(let i=0;i<8;i++)snd_hat(t+i*.045,.55);const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.setValueAtTime(65,t);o.frequency.exponentialRampToValueAtTime(18,t+.5);g.gain.setValueAtTime(3.2,t);g.gain.exponentialRampToValueAtTime(.001,t+.5);o.connect(g);g.connect(mg);o.start(t);o.stop(t+.55);}
+
+// ═══════════════════════════════════════════════════════
+// BAYESIAN HEATMAPS
+// HM_W x HM_H celdas, coordenadas canvas → celda
+// Prior uniforme, se actualiza con decaimiento α
+// ═══════════════════════════════════════════════════════
+const HM_W = 48, HM_H = 32;
+// posterior[i] = Float32Array HM_W*HM_H para presa i
+// joint[i] = Float32Array HM_W*HM_H*HM_W*HM_H (demasiado grande)
+// Usamos marginal conjunta 2D: pos_presa discretizada + pos_bailarín discretizada
+// Para I(Pi;B): P(pi,b) acumulada en grilla coarsa 16x16 x 16x16 -> muy grande
+// Usamos aproximación: grilla 16x16 para presas, 16x16 para bailarín
+// joint_ib[i][pi_cell * 16 + b_cell] acumulado
+
+const COARSE = 16;
+let posterior = Array.from({length:3}, () => new Float32Array(HM_W*HM_H).fill(1/(HM_W*HM_H)));
+let jointIB = Array.from({length:3}, () => new Float32Array(COARSE*COARSE)); // joint de distancia discreta
+let jointCount = new Float32Array(3); // total de obs por presa
+const ALPHA = 0.97; // factor de decaimiento prior
+let freezePrior = false;
+
+function xyToCell(x, y, W, H, gw, gh) {
+  const cx = Math.floor(x / W * gw);
+  const cy = Math.floor(y / H * gh);
+  return Math.max(0,Math.min(gh-1,cy))*gw + Math.max(0,Math.min(gw-1,cx));
+}
+
+function updateBayes(preyIdx, px, py, bx, by) {
+  if(freezePrior) return;
+  const post = posterior[preyIdx];
+  // Decaimiento (prior se aplana con el tiempo → más incertidumbre)
+  for(let i=0;i<post.length;i++) post[i] *= ALPHA;
+  // Likelihood: gaussiana alrededor de la posición observada
+  const cx_obs = px / W * HM_W;
+  const cy_obs = py / H * HM_H;
+  const sigma = 2.5; // células
+  let Z = 0;
+  for(let cy=0;cy<HM_H;cy++) for(let cx=0;cx<HM_W;cx++) {
+    const dx=cx-cx_obs, dy=cy-cy_obs;
+    const like = Math.exp(-(dx*dx+dy*dy)/(2*sigma*sigma));
+    const idx = cy*HM_W+cx;
+    post[idx] = post[idx] * like + 1e-8;
+    Z += post[idx];
+  }
+  // Normalizar
+  if(Z>0) for(let i=0;i<post.length;i++) post[i] /= Z;
+
+  // Actualizar joint para I(P;B)
+  // Celda de distancia presa-bailarín (1D, 0..COARSE-1)
+  const d = Math.hypot(px-bx, py-by);
+  const dCell = Math.min(COARSE-1, Math.floor(d / (Math.max(W,H)*0.6) * COARSE));
+  // Celda de posición bailarín (1D flattened 4x4)
+  const bCell = Math.min(COARSE-1, Math.floor(bx/W*4)*4 + Math.floor(by/H*4));
+  const ji = preyIdx;
+  jointIB[ji][dCell * COARSE + bCell] += 1;
+  jointCount[ji] += 1;
+}
+
+function computeEntropy(post) {
+  let H = 0;
+  for(let i=0;i<post.length;i++) { const p=post[i]; if(p>1e-10) H -= p*Math.log2(p); }
+  return H;
+}
+
+function computeKL(post, prior_flat) {
+  // KL(posterior ‖ prior_uniforme)
+  const pUnif = 1/post.length;
+  let kl = 0;
+  for(let i=0;i<post.length;i++) { const p=post[i]; if(p>1e-10) kl += p*Math.log2(p/pUnif); }
+  return kl;
+}
+
+function computeMutualInfo(preyIdx) {
+  // I(distancia ; posición_bailarín)
+  const joint = jointIB[preyIdx];
+  const N = jointCount[preyIdx];
+  if(N < 50) return 0;
+  // marginales
+  const pD = new Float32Array(COARSE);
+  const pB = new Float32Array(COARSE);
+  for(let d=0;d<COARSE;d++) for(let b=0;b<COARSE;b++) {
+    const p = joint[d*COARSE+b]/N;
+    pD[d] += p; pB[b] += p;
+  }
+  let mi = 0;
+  for(let d=0;d<COARSE;d++) for(let b=0;b<COARSE;b++) {
+    const p_joint = joint[d*COARSE+b]/N;
+    if(p_joint<1e-10||pD[d]<1e-10||pB[b]<1e-10) continue;
+    mi += p_joint * Math.log2(p_joint/(pD[d]*pB[b]));
+  }
+  return Math.max(0, mi);
+}
+
+function computeSurprise(preyIdx, px, py) {
+  const post = posterior[preyIdx];
+  const cell = xyToCell(px, py, W, H, HM_W, HM_H);
+  const p = post[cell];
+  return p > 1e-10 ? -Math.log2(p) : 20;
+}
+
+// ═══════════════════════════════════════════════════════
+// NASH EQUILIBRIUM ESTIMATOR
+// Modelamos utilidades empíricamente:
+// U_cazador(d) = -d  → quiere minimizar distancia
+// U_presa(d) = d - k*(d-d_opt)^2 → tiene distancia óptima
+// Nash: dU_c/dd + dU_p/dd = 0 → estimamos d_opt de la historia
+// Aproximación: d* es la distancia media en zona de danza
+// ═══════════════════════════════════════════════════════
+let nashHistory = []; // distancias cuando en zona
+const NASH_WINDOW = 300;
+
+function updateNash(d, inZone) {
+  if(inZone) nashHistory.push(d);
+  if(nashHistory.length > NASH_WINDOW) nashHistory.shift();
+}
+
+function getNashEquilibrium() {
+  if(nashHistory.length < 10) return null;
+  const mean = nashHistory.reduce((s,v)=>s+v,0)/nashHistory.length;
+  const variance = nashHistory.reduce((s,v)=>s+(v-mean)**2,0)/nashHistory.length;
+  return { dStar: mean, sigma: Math.sqrt(variance) };
+}
+
+function nashConvergence(currentD, nash) {
+  if(!nash) return 0;
+  const dev = Math.abs(currentD - nash.dStar);
+  return Math.max(0, 1 - dev/(nash.sigma*3 + 1));
+}
+
+// ═══════════════════════════════════════════════════════
+// PARTÍCULAS
+// ═══════════════════════════════════════════════════════
+let particles = [];
+function spawnSpark(x,y,n,hue,sz=1){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,sp=(2+Math.random()*7)*sz;particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:1,decay:.013+Math.random()*.02,r:3+Math.random()*5*sz,hue:hue+Math.random()*40-20,type:'spark'});}}
+function spawnRing(x,y,hue){particles.push({x,y,r:8,maxR:W*.42,life:1,decay:.015,hue,type:'ring'});}
+function spawnTxt(x,y,msg,hue,sz=1){particles.push({x,y,vx:(Math.random()-.5),vy:-1.4-Math.random()*.8,life:1,decay:.010,msg,hue,sz,type:'text'});}
+const boomMsgs=['BOOM','AHÍ','SIII','ROMPE','YA'];
+const failMsgs=['casi','uy','jajá','oof','no era'];
+
+function updateDrawParticles(dt) {
+  pctx.clearRect(0,0,W,H);
+  for(let i=particles.length-1;i>=0;i--) {
+    const p=particles[i];
+    if(p.type==='spark'){
+      pctx.beginPath();pctx.arc(p.x,p.y,p.r*p.life,0,Math.PI*2);
+      pctx.fillStyle=`hsla(${p.hue},88%,68%,${p.life*.75})`;pctx.fill();
+      p.x+=p.vx;p.y+=p.vy;p.vy+=.14;p.vx*=.96;
+    } else if(p.type==='ring'){
+      pctx.beginPath();pctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+      pctx.strokeStyle=`hsla(${p.hue},78%,72%,${p.life*.55})`;pctx.lineWidth=2*p.life;pctx.stroke();
+      p.r+=(p.maxR-p.r)*.055;
+    } else if(p.type==='text'){
+      pctx.font=`bold ${Math.round(11*(p.sz||1)+p.life*4)}px monospace`;
+      pctx.fillStyle=`hsla(${p.hue},88%,78%,${p.life})`;
+      pctx.textAlign='center';pctx.fillText(p.msg,p.x,p.y);
+      p.x+=p.vx;p.y+=p.vy;
+    }
+    p.life-=p.decay; if(p.life<=0) particles.splice(i,1);
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// SPARKLINES
+// ═══════════════════════════════════════════════════════
+const sparkData = [[],[],[],[]]; // harmony, surprise, mi, nashDev
+const SPARK_N = 80;
+function pushSpark(i, val) { sparkData[i].push(val); if(sparkData[i].length>SPARK_N) sparkData[i].shift(); }
+function drawSparkline(canvasId, data, color) {
+  const sc = document.getElementById(canvasId);
+  if(!sc) return;
+  const sctx = sc.getContext('2d');
+  const sw=sc.width, sh=sc.height;
+  sctx.clearRect(0,0,sw,sh);
+  sctx.fillStyle='#070c1a'; sctx.fillRect(0,0,sw,sh);
+  if(data.length<2) return;
+  const mx=Math.max(...data)||1, mn=Math.min(...data);
+  const range=(mx-mn)||1;
+  sctx.beginPath();
+  data.forEach((v,i)=>{
+    const x=i/(data.length-1)*sw;
+    const y=sh-(v-mn)/range*(sh-2)-1;
+    if(i===0) sctx.moveTo(x,y); else sctx.lineTo(x,y);
+  });
+  sctx.strokeStyle=color; sctx.lineWidth=1.2; sctx.stroke();
+}
+
+// ═══════════════════════════════════════════════════════
+// HEATMAP RENDER
+// ═══════════════════════════════════════════════════════
+function renderHeatmap(canvasId, data, preyX, preyY, dancerX, dancerY) {
+  const hc = document.getElementById(canvasId);
+  if(!hc) return;
+  const hctx = hc.getContext('2d');
+  const idata = hctx.createImageData(HM_W, HM_H);
+  let mx = 0; for(let i=0;i<data.length;i++) if(data[i]>mx) mx=data[i];
+  for(let i=0;i<data.length;i++) {
+    const v = mx>0 ? data[i]/mx : 0;
+    const r4 = i*4;
+    // Color: azul-cian-amarillo (cool → warm)
+    idata.data[r4]   = Math.floor(v*v*200 + 20);
+    idata.data[r4+1] = Math.floor(v*140);
+    idata.data[r4+2] = Math.floor((1-v)*180+40);
+    idata.data[r4+3] = Math.floor(40 + v*215);
+  }
+  hctx.putImageData(idata, 0, 0);
+  // Marcar posición presa
+  if(preyX!==undefined) {
+    const px2=preyX/W*HM_W, py2=preyY/H*HM_H;
+    hctx.beginPath();hctx.arc(px2,py2,1.5,0,Math.PI*2);
+    hctx.fillStyle='#fff';hctx.fill();
+  }
+  // Marcar bailarín
+  if(dancerX!==undefined) {
+    const bx2=dancerX/W*HM_W, by2=dancerY/H*HM_H;
+    hctx.beginPath();hctx.arc(bx2,by2,1,0,Math.PI*2);
+    hctx.fillStyle='#f0c050';hctx.fill();
+  }
+}
+
+function renderMIMap(canvasId) {
+  // Mapa de información mutua: para cada celda de posición de bailarín,
+  // ¿cuánta info hay sobre la distancia de las presas?
+  const hc = document.getElementById(canvasId);
+  if(!hc) return;
+  const hctx = hc.getContext('2d');
+  const idata = hctx.createImageData(HM_W, HM_H);
+  // Reconstruir mapa I sumando sobre presas
+  for(let cy=0;cy<HM_H;cy++) for(let cx=0;cx<HM_W;cx++) {
+    // Celda de bailarín correspondiente
+    const bCell = Math.floor(cx/HM_W*4)*4 + Math.floor(cy/HM_H*4);
+    // Contribución de esa celda a la MI total
+    let contrib = 0;
+    for(let pi=0;pi<3;pi++) {
+      const joint=jointIB[pi]; const N=jointCount[pi];
+      if(N<50) continue;
+      const pB_b = Array.from({length:COARSE},(_,d)=>joint[d*COARSE+bCell]).reduce((s,v)=>s+v,0)/N;
+      if(pB_b<1e-10) continue;
+      for(let d=0;d<COARSE;d++) {
+        const pD_d = Array.from({length:COARSE},(_,b)=>joint[d*COARSE+b]).reduce((s,v)=>s+v,0)/N;
+        const p_joint = joint[d*COARSE+bCell]/N;
+        if(p_joint<1e-10||pD_d<1e-10) continue;
+        contrib += p_joint * Math.log2(p_joint/(pD_d*pB_b));
+      }
+    }
+    const v = Math.max(0, Math.min(1, contrib/2));
+    const idx=(cy*HM_W+cx)*4;
+    idata.data[idx]   = Math.floor(160*v);
+    idata.data[idx+1] = Math.floor(200*v);
+    idata.data[idx+2] = Math.floor(50*v);
+    idata.data[idx+3] = Math.floor(40+v*215);
+  }
+  hctx.putImageData(idata,0,0);
+}
+
+// ═══════════════════════════════════════════════════════
+// PRESAS
+// ═══════════════════════════════════════════════════════
+function mkPrey(x,y,hue,mem,name,pers) {
+  return {x,y,vx:0,vy:0,hue,mem,name,pers,phase:Math.random()*Math.PI*2,
+    glow:0,scared:0,best:Infinity,inZone:false,captured:false,respawnT:0};
+}
+let preys = [];
+function initPreys() {
+  preys = [
+    mkPrey(W*.65,H*.35,210,.84,'luna','shy'),
+    mkPrey(W*.3, H*.65,280,.90,'nebula','erratic'),
+    mkPrey(W*.72,H*.68,140,.79,'verde','bold'),
+  ];
+  // Resetear bayesiana
+  for(let i=0;i<3;i++){
+    posterior[i] = new Float32Array(HM_W*HM_H).fill(1/(HM_W*HM_H));
+    jointIB[i] = new Float32Array(COARSE*COARSE);
+    jointCount[i] = 0;
+  }
+  nashHistory = [];
+}
+
+const dLow=6, dHigh=50;
+function updatePrey(p, idx, dt, now, bx, by) {
+  if(p.captured){
+    if(now>p.respawnT){
+      p.captured=false; p.x=Math.random()*W*.6+W*.2; p.y=Math.random()*H*.5+H*.25;
+      p.best=Infinity; p.glow=0;
+      spawnSpark(p.x,p.y,10,p.hue,.6);
+    }
+    return;
+  }
+  const dx=bx-p.x, dy=by-p.y, d=Math.hypot(dx,dy)||1;
+  if(d<p.best) p.best=d;
+  const zL=p.best+dLow, zH=p.best+dHigh;
+  p.inZone=(d>=zL&&d<=zH);
+  updateNash(d, p.inZone);
+  // Bayes update
+  updateBayes(idx, p.x, p.y, bx, by);
+
+  let mem=p.mem;
+  if(p.pers==='erratic') mem+=Math.sin(globalTime*3.2)*.09;
+  if(p.pers==='bold'&&d>160) mem=.68;
+  if(p.pers==='shy'&&d<75) mem=.93;
+  mem+=tension*.05;
+  if(betaActive) mem-=.06;
+
+  const esc=p.inZone?.003:.013;
+  p.vx=p.vx*.82-(dx/d)*esc*d*(1-mem);
+  p.vy=p.vy*.82-(dy/d)*esc*d*(1-mem);
+  p.phase+=dt*(.5+p.mem*.3+(p.pers==='erratic'?1.3:0));
+  p.vx+=Math.cos(p.phase)*10*dt*.45; p.vy+=Math.sin(p.phase*1.4)*8*dt*.45;
+  if(p.pers==='bold'&&d>200){p.vx+=dx/d*.28*dt;p.vy+=dy/d*.28*dt;}
+  p.x+=p.vx; p.y+=p.vy;
+  if(p.x<18){p.x=18;p.vx*=-.6;} if(p.x>W-18){p.x=W-18;p.vx*=-.6;}
+  if(p.y<18){p.y=18;p.vy*=-.6;} if(p.y>H-18){p.y=H-18;p.vy*=-.6;}
+  p.scared=Math.max(0,Math.min(1,(110-d)/110));
+  p.glow=p.inZone?Math.min(1,p.glow+dt*3):Math.max(0,p.glow-dt*2);
+
+  if(d<8){
+    p.captured=true; p.respawnT=now+2;
+    shakeAmt=12; flashHue=p.hue; flashAlpha=.45;
+    spawnSpark(p.x,p.y,26,p.hue,1.3); spawnRing(p.x,p.y,p.hue);
+    spawnTxt(p.x,p.y-18,failMsgs[Math.floor(Math.random()*failMsgs.length)],p.hue);
+    if(audioOn) snd_kick(AC.currentTime, 2.2);
+    tension=Math.min(1,tension+.14); certainty=Math.max(0,certainty-12);
+    if(betaActive){betaActive=false;betaSuccess=false;betaFlash=80;snd_tone(110,.3,.25,'sawtooth');}
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// LGN STATE
+// ═══════════════════════════════════════════════════════
+const HIST_LEN = 800;
+let tripleHist = [], tripleStreak = 0;
+function estimatePTriple() {
+  if(tripleHist.length<10) return null;
+  return tripleHist.reduce((s,v)=>s+v,0)/tripleHist.length;
+}
+function pNUniverses(k=1000) {
+  const p=estimatePTriple(); if(p===null) return null;
+  return 1-Math.pow(1-p,k);
+}
+function actualTriples(){return tripleHist.reduce((s,v)=>s+v,0);}
+function paradoxRatio(){
+  const e=estimatePTriple(); if(!e||e<.001) return null;
+  return actualTriples()/(e*tripleHist.length);
+}
+
+// ═══════════════════════════════════════════════════════
+// GAME STATE
+// ═══════════════════════════════════════════════════════
+let mouse={x:0,y:0,active:false};
+let dancer={x:0,y:0};
+let tension=0, harmony=0, level=1, boomCount=0;
+let shakeAmt=0, flashHue=-1, flashAlpha=0, globalTime=0, frameCount=0;
+let betaActive=false, betaEnd=0, betaSuccess=null, betaFlash=0;
+let certainty=0;
+let trail=[];
+let showNash=true, showMI=true;
+let lastBeat=0, beatPhase=0;
+
+// ═══════════════════════════════════════════════════════
+// CHECK TRIPLE & BOOM
+// ═══════════════════════════════════════════════════════
+let lastBoom=0;
+function checkTriple(now) {
+  const inZ=preys.filter(p=>!p.captured&&p.inZone).length;
+  const active=preys.filter(p=>!p.captured).length;
+  const triple=(inZ===3&&active===3);
+  tripleHist.push(triple?1:0);
+  if(tripleHist.length>HIST_LEN) tripleHist.shift();
+  if(triple) tripleStreak++; else tripleStreak=0;
+
+  if((tripleStreak===25||(betaActive&&triple)) && now-lastBoom>1.2) {
+    lastBoom=now; boomCount++;
+    const cx=preys.reduce((s,p)=>s+p.x,0)/3;
+    const cy=preys.reduce((s,p)=>s+p.y,0)/3;
+    const pT=estimatePTriple()||.001;
+    const pN=pNUniverses(1000)||0;
+    const ratio=paradoxRatio();
+    spawnSpark(cx,cy,65,200,2.4); spawnRing(cx,cy,200); spawnRing(cx,cy,55);
+    spawnTxt(cx,cy-28,boomMsgs[boomCount%boomMsgs.length],55,1.8);
+    spawnTxt(cx,cy-52,`P=${(pT*100).toFixed(3)}%  ·  ${(pN*100).toFixed(1)}% en 1k universos`,180,.8);
+    if(ratio!==null) spawnTxt(cx,cy-68,`ratio ${ratio.toFixed(2)}x ${ratio>1?'PARADOJA':''}`,ratio>1?120:30,.75);
+    shakeAmt=22; flashHue=55; flashAlpha=.4;
+    if(audioOn) snd_boom(AC.currentTime);
+    if(betaActive){betaActive=false;betaSuccess=true;betaFlash=80;snd_tone(440,.3,.18);}
+    certainty=Math.min(100,certainty+20+(ratio||1)*4);
+    if(boomCount%3===0&&level<8){level++;spawnTxt(cx,cy-85,'NIVEL '+level,140,1);}
+  }
+  return {inZ, active};
+}
+
+// ═══════════════════════════════════════════════════════
+// BEAT
+// ═══════════════════════════════════════════════════════
+function tickBeat() {
+  if(!audioOn) return;
+  const bpm=72+level*12+harmony*18;
+  const now=AC.currentTime, bl=60/bpm;
+  if(now-lastBeat>=bl){
+    lastBeat=now; beatPhase=(beatPhase+1)%8;
+    const vol=.35+tension*.5+harmony*.18;
+    if([1,0,0,1,0,1,0,0][beatPhase]) snd_kick(now,vol);
+    if([0,0,1,0,0,0,1,0][beatPhase]) snd_snare(now,vol*.7);
+    if(level>1) snd_hat(now,.1+level*.04);
+    if(betaActive) snd_hat(now+bl*.25,.28);
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// DRAW GAME
+// ═══════════════════════════════════════════════════════
+function drawGame(now) {
+  let sx=0,sy=0;
+  if(shakeAmt>0){sx=(Math.random()-.5)*shakeAmt;sy=(Math.random()-.5)*shakeAmt;shakeAmt*=.78;}
+  ctx.save(); ctx.translate(sx,sy);
+
+  // BG
+  ctx.fillStyle=`hsl(235,55%,${4+harmony*6+tension*4}%)`;
+  ctx.fillRect(-20,-20,W+40,H+40);
+  if(flashAlpha>0){ctx.fillStyle=`hsla(${flashHue},90%,70%,${flashAlpha})`;ctx.fillRect(-20,-20,W+40,H+40);flashAlpha*=.76;}
+  if(betaFlash>0){
+    ctx.fillStyle=`hsla(${betaSuccess?120:0},90%,60%,${betaFlash/80*.32})`;
+    ctx.fillRect(-20,-20,W+40,H+40);
+    if(betaFlash===70) spawnTxt(W/2,H/2-30,betaSuccess?'APUESTA GANADA':'APUESTA FALLIDA',betaSuccess?120:0,1.3);
+    betaFlash--;
+  }
+
+  // Grid
+  if(tension>.25){
+    ctx.save();ctx.globalAlpha=tension*.05;ctx.strokeStyle=`hsl(${200+tension*50},55%,50%)`;ctx.lineWidth=.5;
+    const gs=30+tension*10;
+    for(let x=0;x<W;x+=gs){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+    for(let y=0;y<H;y+=gs){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+    ctx.restore();
+  }
+
+  // Nash equilibrium visualization
+  if(showNash) {
+    const nash=getNashEquilibrium();
+    if(nash) {
+      // Anillo Nash alrededor del bailarín
+      ctx.beginPath();ctx.arc(dancer.x,dancer.y,nash.dStar,0,Math.PI*2);
+      ctx.strokeStyle=`hsla(50,90%,65%,.18)`;ctx.lineWidth=1.5;ctx.setLineDash([4,4]);ctx.stroke();ctx.setLineDash([]);
+      ctx.beginPath();ctx.arc(dancer.x,dancer.y,nash.dStar-nash.sigma,0,Math.PI*2);
+      ctx.strokeStyle=`hsla(50,90%,65%,.08)`;ctx.lineWidth=.5;ctx.stroke();
+      ctx.beginPath();ctx.arc(dancer.x,dancer.y,nash.dStar+nash.sigma,0,Math.PI*2);
+      ctx.strokeStyle=`hsla(50,90%,65%,.08)`;ctx.lineWidth=.5;ctx.stroke();
+      ctx.font='8px monospace';ctx.fillStyle='hsla(50,80%,65%,.4)';ctx.textAlign='left';
+      ctx.fillText(`d*=${nash.dStar.toFixed(0)}px`,dancer.x+nash.dStar+4,dancer.y-2);
+    }
+  }
+
+  // MI visualization: líneas coloreadas por info mutua
+  if(showMI) {
+    for(let i=0;i<preys.length;i++){
+      const p=preys[i]; if(p.captured) continue;
+      const mi=computeMutualInfo(i);
+      const miNorm=Math.min(1,mi/3);
+      ctx.beginPath();ctx.moveTo(dancer.x,dancer.y);ctx.lineTo(p.x,p.y);
+      ctx.strokeStyle=`hsla(${p.hue},${40+miNorm*40}%,65%,${.05+miNorm*.35})`;
+      ctx.lineWidth=.5+miNorm*2; ctx.setLineDash(p.inZone?[]:[3,5]); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+
+  // Connections between preys
+  for(let i=0;i<preys.length;i++){
+    if(preys[i].captured) continue;
+    for(let j=i+1;j<preys.length;j++){
+      if(preys[j].captured) continue;
+      const a=preys[i],b=preys[j],t2=now/750+i;
+      const mx=(a.x+b.x)/2+Math.sin(t2)*16*harmony, my=(a.y+b.y)/2+Math.cos(t2*1.4)*11*harmony;
+      ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.quadraticCurveTo(mx,my,b.x,b.y);
+      ctx.strokeStyle=`hsla(${(a.hue+b.hue)/2},50%,60%,${.04+harmony*.18})`;ctx.lineWidth=.5+harmony*1.3;ctx.stroke();
+    }
+  }
+
+  // Trail
+  trail.push({x:dancer.x,y:dancer.y});if(trail.length>40)trail.shift();
+  for(let i=1;i<trail.length;i++){
+    const a=trail[i-1],b=trail[i];ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);
+    ctx.strokeStyle=`hsla(18,78%,60%,${(i/trail.length)*.2})`;ctx.lineWidth=1.3*(i/trail.length);ctx.stroke();
+  }
+
+  // Presas
+  for(let idx=0;idx<preys.length;idx++){
+    const p=preys[idx]; if(p.captured) continue;
+    const pulse=Math.sin(now/210+p.phase)*.5+.5;
+    const r=10+p.glow*7+pulse*2.5*(0.5+tension*.5);
+    if(isFinite(p.best)){
+      ctx.beginPath();ctx.arc(p.x,p.y,p.best+dLow,0,Math.PI*2);ctx.strokeStyle=`hsla(${p.hue},60%,65%,${.05+p.inZone*.1})`;ctx.lineWidth=.5;ctx.stroke();
+      ctx.beginPath();ctx.arc(p.x,p.y,p.best+dHigh,0,Math.PI*2);ctx.strokeStyle=`hsla(${p.hue},60%,65%,${.04+p.inZone*.08})`;ctx.lineWidth=.5;ctx.stroke();
+      if(p.inZone){ctx.beginPath();ctx.arc(p.x,p.y,p.best+dHigh,0,Math.PI*2);ctx.arc(p.x,p.y,p.best+dLow,0,Math.PI*2,true);ctx.fillStyle=`hsla(${p.hue},60%,55%,${.04+p.glow*.09})`;ctx.fill();}
+    }
+    if(p.glow>.1){const gr=ctx.createRadialGradient(p.x,p.y,r*.5,p.x,p.y,r*2.2);gr.addColorStop(0,`hsla(${p.hue},72%,65%,${p.glow*.2})`);gr.addColorStop(1,`hsla(${p.hue},72%,65%,0)`);ctx.beginPath();ctx.arc(p.x,p.y,r*2.2,0,Math.PI*2);ctx.fillStyle=gr;ctx.fill();}
+    ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fillStyle=`hsla(${p.hue},${50+p.scared*20+tension*12}%,${48+p.glow*16}%,${.72+p.glow*.2})`;ctx.fill();
+    ctx.beginPath();ctx.arc(p.x,p.y,r*.4,0,Math.PI*2);ctx.fillStyle=`hsla(${p.hue+15},78%,92%,.9)`;ctx.fill();
+    // Etiqueta con P(zona) actual
+    const pz=zoneHist[idx].length>20?(zoneHist[idx].reduce((s,v)=>s+v,0)/zoneHist[idx].length*100).toFixed(1):'?';
+    ctx.font='8px monospace';ctx.fillStyle=`hsla(${p.hue},55%,80%,.5)`;ctx.textAlign='center';
+    ctx.fillText(p.name,p.x,p.y+r+10);
+    ctx.fillStyle=`hsla(${p.hue},75%,75%,.65)`;
+    ctx.fillText(`P=${pz}%`,p.x,p.y+r+20);
+    // Sorpresa (en bits)
+    const surp=computeSurprise(idx,p.x,p.y);
+    if(surp>8){ctx.fillStyle='hsla(0,80%,70%,.7)';ctx.fillText(`!${surp.toFixed(1)}b`,p.x,p.y+r+30);}
+  }
+
+  // Dancer
+  const combo=preys.filter(p=>!p.captured&&p.inZone).length/Math.max(1,preys.filter(p=>!p.captured).length);
+  if(combo>.5){for(let i=0;i<4;i++){const a=now/140+i*Math.PI/2,orb=15+combo*9+Math.sin(now/90+i)*3;ctx.beginPath();ctx.arc(dancer.x+Math.cos(a)*orb,dancer.y+Math.sin(a)*orb,2,0,Math.PI*2);ctx.fillStyle=`hsla(${36+i*30},88%,72%,${.42+combo*.38})`;ctx.fill();}}
+  ctx.beginPath();ctx.arc(dancer.x,dancer.y,10,0,Math.PI*2);ctx.fillStyle=`hsla(18,${70+tension*18}%,${56+combo*14}%,.92)`;ctx.fill();
+  ctx.beginPath();ctx.arc(dancer.x,dancer.y,4.3,0,Math.PI*2);ctx.fillStyle='#ffeedd';ctx.fill();
+
+  // Beta timer
+  if(betaActive){
+    const rem=Math.max(0,betaEnd-Date.now())/4000;
+    ctx.beginPath();ctx.arc(dancer.x,dancer.y,18,-.5*Math.PI,-.5*Math.PI+rem*2*Math.PI);
+    ctx.strokeStyle=`hsla(50,90%,65%,${.5+Math.sin(Date.now()/120)*.3})`;ctx.lineWidth=2.2;ctx.stroke();
+    if(Date.now()>betaEnd&&betaActive){betaActive=false;betaSuccess=false;betaFlash=70;certainty=Math.max(0,certainty-8);snd_tone(90,.5,.2,'sawtooth');}
+  }
+
+  // Tension bar
+  ctx.fillStyle=`hsla(${tension>.7?0:28+tension*50},72%,50%,${.1+tension*.18})`;
+  ctx.fillRect(W-5,H-H*tension,5,H*tension);
+
+  ctx.restore();
+}
+
+// ═══════════════════════════════════════════════════════
+// UPDATE HUD
+// ═══════════════════════════════════════════════════════
+let hmFrame=0;
+function updateHUD() {
+  // Métricas bayesianas (media sobre presas activas)
+  const actIdx=preys.map((p,i)=>p.captured?-1:i).filter(i=>i>=0);
+  let avgSurp=0, avgEnt=0, avgKL=0, avgMI=0;
+  actIdx.forEach(i=>{
+    avgSurp+=computeSurprise(i,preys[i].x,preys[i].y);
+    avgEnt+=computeEntropy(posterior[i]);
+    avgKL+=computeKL(posterior[i]);
+    avgMI+=computeMutualInfo(i);
+  });
+  if(actIdx.length>0){avgSurp/=actIdx.length;avgEnt/=actIdx.length;avgKL/=actIdx.length;avgMI/=actIdx.length;}
+  const maxEnt=Math.log2(HM_W*HM_H);
+
+  document.getElementById('m-surprise').textContent=avgSurp.toFixed(2)+' bits';
+  document.getElementById('b-surprise').style.width=Math.min(100,avgSurp/15*100)+'%';
+  document.getElementById('m-entropy').textContent=avgEnt.toFixed(2)+' bits';
+  document.getElementById('b-entropy').style.width=(avgEnt/maxEnt*100)+'%';
+  document.getElementById('m-kl').textContent=avgKL.toFixed(3);
+  document.getElementById('b-kl').style.width=Math.min(100,avgKL/5*100)+'%';
+
+  // MI por presa
+  for(let i=0;i<3;i++){
+    const mi=computeMutualInfo(i);
+    document.getElementById(`mi-${i}`).textContent=mi.toFixed(3)+' bits';
+    document.getElementById(`bmi-${i}`).style.width=Math.min(100,mi/4*100)+'%';
+  }
+  document.getElementById('mi-total').textContent=avgMI.toFixed(3)+' bits';
+
+  // Nash
+  const nash=getNashEquilibrium();
+  const avgD=actIdx.length>0?actIdx.reduce((s,i)=>s+Math.hypot(dancer.x-preys[i].x,dancer.y-preys[i].y),0)/actIdx.length:0;
+  if(nash){
+    document.getElementById('m-nash').textContent=nash.dStar.toFixed(1)+'px ± '+nash.sigma.toFixed(1);
+    const dev=Math.abs(avgD-nash.dStar);
+    document.getElementById('m-nash-dev').textContent=dev.toFixed(1)+'px';
+    document.getElementById('m-nash-dev').className='metric-val '+(dev<nash.sigma?'accent3':'danger');
+    const conv=nashConvergence(avgD,nash)*100;
+    document.getElementById('m-nash-conv').textContent=conv.toFixed(1)+'%';
+    document.getElementById('b-nash').style.width=conv+'%';
+  } else {
+    document.getElementById('m-nash').textContent='acumulando datos...';
+  }
+
+  // LGN
+  const pT=estimatePTriple(),pN=pNUniverses(1000),ratio=paradoxRatio();
+  document.getElementById('m-ptriple').textContent=pT!==null?(pT*100).toFixed(4)+'%':'—';
+  document.getElementById('m-p1k').textContent=pN!==null?(pN*100).toFixed(2)+'%':'—';
+  document.getElementById('m-ratio').textContent=ratio!==null?ratio.toFixed(3)+'x':'—';
+  document.getElementById('m-ratio').className='metric-val '+(ratio&&ratio>1?'accent3':(ratio&&ratio<.5?'danger':''));
+
+  // Apuesta
+  document.getElementById('m-cert').textContent=Math.floor(certainty);
+  document.getElementById('b-cert').style.width=certainty+'%';
+  document.getElementById('m-booms').textContent=boomCount;
+  document.getElementById('m-level').textContent=level;
+  const btn=document.getElementById('bet-btn');
+  btn.textContent=`▲ apostar (${Math.floor(certainty)})`;
+  btn.disabled=(certainty<20||betaActive);
+  btn.className=betaActive?'active':'';
+
+  // Footer
+  document.getElementById('f-frames').textContent=frameCount;
+  document.getElementById('f-tens').textContent=Math.round(tension*100)+'%';
+  document.getElementById('f-harm').textContent=Math.round(harmony*100)+'%';
+  document.getElementById('f-alive').textContent=preys.filter(p=>!p.captured).length;
+
+  // Oracle line
+  const msgs = pT===null ? 'recopilando datos...' :
+    ratio===null ? `P(triple) = ${(pT*100).toFixed(4)}%  ·  datos insuficientes para ratio` :
+    `P(triple) = ${(pT*100).toFixed(4)}%  ·  en 1000 universos: ${(pN*100).toFixed(2)}%  ·  ratio ${ratio.toFixed(3)}x  ·  H(posterior) = ${avgEnt.toFixed(2)} bits  ·  I(P;B) = ${avgMI.toFixed(3)} bits`;
+  document.getElementById('oracle-line').textContent=msgs;
+
+  // Sparklines (cada 2 frames)
+  pushSpark(0,harmony);pushSpark(1,Math.min(1,avgSurp/15));pushSpark(2,Math.min(1,avgMI/4));
+  const nashD=nash?nashConvergence(avgD,nash):0;
+  pushSpark(3,nashD);
+  if(frameCount%2===0){
+    drawSparkline('sp0',sparkData[0],'#4a8cd4');
+    drawSparkline('sp1',sparkData[1],'#a060f0');
+    drawSparkline('sp2',sparkData[2],'#50c890');
+    drawSparkline('sp3',sparkData[3],'#f0c050');
+  }
+
+  // Heatmaps (cada 6 frames)
+  hmFrame++;
+  if(hmFrame%6===0){
+    for(let i=0;i<3;i++) renderHeatmap(`hm${i}`,posterior[i],preys[i].x,preys[i].y,dancer.x,dancer.y);
+    renderMIMap('hm3');
+  }
+
+  // Overlay msg
+  const zones=preys.filter(p=>!p.captured&&p.inZone).length;
+  const omsg=['mueve el cursor · la tensión crece sola',
+    'entra a la zona de danza',
+    'zona activa · mantente ahí',
+    'doble zona · un paso más',
+    'TRIPLE ZONA · sostén 0.4s'][Math.min(zones,4)];
+  document.getElementById('overlay-msg').textContent=omsg;
+}
+
+// ═══════════════════════════════════════════════════════
+// MAIN LOOP
+// ═══════════════════════════════════════════════════════
+let last=0;
+function loop(ts) {
+  const dt=Math.min((ts-last)/1000,.05); last=ts;
+  globalTime+=dt; frameCount++;
+  const now=ts/1000;
+
+  tension+=dt*(.017+level*.007)-harmony*dt*.035;
+  tension=Math.max(0,Math.min(1,tension));
+  if(tension>=.999){
+    tension=.38;shakeAmt=10;flashHue=0;flashAlpha=.26;
+    if(audioOn){snd_kick(AC.currentTime,2.2);snd_snare(AC.currentTime+.1,1.5);}
+  }
+
+  dancer.x+=(mouse.x-dancer.x)*.2; dancer.y+=(mouse.y-dancer.y)*.2;
+  for(let i=0;i<preys.length;i++) updatePrey(preys[i],i,dt,now,dancer.x,dancer.y);
+  const {inZ}=checkTriple(now);
+  const active=preys.filter(p=>!p.captured).length;
+  const h=active>0?inZ/active:0;
+  harmony+=(h-harmony)*dt*2.4; harmony=Math.max(0,Math.min(1,harmony));
+  certainty=Math.min(100,certainty+harmony*dt*4);
+  if(audioOn) tickBeat();
+
+  drawGame(now);
+  updateDrawParticles(dt);
+  if(frameCount%3===0) updateHUD();
+  requestAnimationFrame(loop);
+}
+
+// ═══════════════════════════════════════════════════════
+// EVENTS
+// ═══════════════════════════════════════════════════════
+function toCanvas(e, cvs) {
+  const r=cvs.getBoundingClientRect();
+  return {x:(e.clientX-r.left)*W/r.width, y:(e.clientY-r.top)*H/r.height};
+}
+gc.addEventListener('mousemove',e=>{const p=toCanvas(e,gc);mouse.x=p.x;mouse.y=p.y;mouse.active=true;initAudio();});
+gc.addEventListener('touchmove',e=>{e.preventDefault();const p=toCanvas(e.touches[0],gc);mouse.x=p.x;mouse.y=p.y;mouse.active=true;initAudio();},{passive:false});
+gc.addEventListener('click',initAudio);
+
+function doBeta(){
+  if(certainty<20||betaActive) return;
+  certainty-=20; betaActive=true; betaEnd=Date.now()+4000;
+  spawnTxt(dancer.x,dancer.y-22,'APUESTA',200,1.1);
+  snd_tone(220,.05,.18); snd_tone(330,.1,.16,.08);
+}
+document.getElementById('bet-btn').addEventListener('click',()=>{initAudio();doBeta();});
+document.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();initAudio();doBeta();}});
+document.getElementById('btn-reset').addEventListener('click',()=>{
+  tension=0;harmony=0;level=1;boomCount=0;certainty=0;trail=[];particles=[];tripleHist=[];tripleStreak=0;
+  sparkData.forEach(s=>s.length=0); initPreys();
+  dancer.x=W/2;dancer.y=H/2;mouse.x=W/2;mouse.y=H/2;
+});
+document.getElementById('btn-freeze').addEventListener('click',function(){
+  freezePrior=!freezePrior;this.textContent=freezePrior?'reanudar prior':'pausar prior';
+  this.className=freezePrior?'active':'';
+});
+document.getElementById('btn-show-nash').addEventListener('click',function(){
+  showNash=!showNash;this.className=showNash?'active':'';
+});
+document.getElementById('btn-show-mi').addEventListener('click',function(){
+  showMI=!showMI;this.className=showMI?'active':'';
+});
+
+// ═══════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════
+function init(){
+  resizeCanvas();
+  mouse.x=W/2;mouse.y=H/2;dancer.x=W/2;dancer.y=H/2;
+  initPreys();
+  // ZoneHist para bayesiana
+  window.zoneHist = Array.from({length:3},()=>[]);
+  requestAnimationFrame(loop);
+}
+
+// Exponer zoneHist para updateBayes
+window.zoneHist = Array.from({length:3},()=>[]);
+
+init();
+})();
+</script>
+</body>
+</html>
